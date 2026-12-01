@@ -1,20 +1,17 @@
 """Drawdown-controlled momentum scalp bot for the 6-hour Solana memecoin paper sprint.
 
-Strategy, in one paragraph: two entry modes. (1) Momentum: only buy a memecoin
-that is already moving — a mature curve (past its first bundled-launch
-seconds) whose recent tape shows real buy pressure from several distinct
-wallets, a rising price sitting near its window high, and inflow that is still
-accelerating. The first buy is small; the bot adds once, into strength only.
-(2) Early snipe: a coin in its first seconds with fresh buy pressure from
-several wallets gets one small buy and a fast exit — it either pops or dies.
-Every position carries a hard stop-loss, a partial take-profit, a trailing stop
-once it is up, a fade exit when the tape turns against it, and a hard time
-limit; snipes exit faster than momentum positions. A portfolio-level drawdown
-brake sits above all of it: past 10% drawdown from the equity peak the bot
-stops opening new trades, past 20% it flattens everything and waits for
-recovery, and below 7 SOL of equity it stops trading for the rest of the run.
-That is what keeps the 50% max-drawdown guardrail out of reach while the bot
-still turns over enough coins to clear the 20-coin round-trip bar.
+Strategy, in one paragraph: only buy a memecoin that is already moving — a mature
+curve (past its first bundled-launch seconds) whose recent tape shows real buy
+pressure from several distinct wallets, a rising price sitting near its window
+high, and inflow that is still accelerating. The first buy is small; the bot
+adds once, into strength only. Every position carries a hard stop-loss, a
+partial take-profit, a trailing stop once it is up, a fade exit when the tape
+turns against it, and a hard time limit. A portfolio-level drawdown brake sits
+above all of it: past 10% drawdown from the equity peak the bot stops opening
+new trades, past 20% it flattens everything and waits for recovery, and below
+7 SOL of equity it stops trading for the rest of the run. That is what keeps
+the 50% max-drawdown guardrail out of reach while the bot still turns over
+enough coins to clear the 20-coin round-trip bar.
 
 Deterministic by construction: no clock, no environment reads, no unseeded
 randomness; every decision iterates insertion-ordered dicts fed by the batch
@@ -51,23 +48,12 @@ MAX_REAL_SOL = 80.0
 MIN_BUY_SOL = 0.02        # smallest buy worth sending (also the size-cap floor)
 
 # --- sizing ------------------------------------------------------------------
-FIRST_BUY_SOL = 0.08      # first buy of a momentum position
+FIRST_BUY_SOL = 0.08      # first buy of a position
 ADD_BUY_SOL = 0.08        # one pyramid add, into strength only
-MAX_STAKE_SOL = 0.16      # most SOL into one momentum position in total
-SNIPE_BUY_SOL = 0.03      # one early-snipe buy (no pyramid on snipes)
+MAX_STAKE_SOL = 0.16      # most SOL into one position in total
 PYRAMID_RISE = 1.05       # add only once the price is 5% above the last buy
 BUY_SLIPPAGE_BPS = 500    # buys tolerate 5% slippage; sells go out wide open
 SELL_SLIPPAGE_BPS = 10_000
-
-# --- early-snipe entry: catch a coin in its first seconds -------------------
-SNIPE_MIN_AGE = 4         # slots since CreateEvent
-SNIPE_MAX_AGE = 40
-SNIPE_MIN_NET_SOL = 0.30  # net buy SOL since creation (strict: only the strongest)
-SNIPE_MIN_BUYS = 4
-SNIPE_MIN_BUYERS = 4
-SNIPE_MIN_RISE = 0.05
-SNIPE_NEAR_HIGH = 0.97
-SNIPE_MAX_BUYER_SHARE = 0.70
 
 # --- exits -------------------------------------------------------------------
 STOP_LOSS = 0.88          # sell all when mark value falls to 88% of cost
@@ -79,12 +65,6 @@ FADE_WINDOW_SLOTS = 60
 MAX_HOLD_SLOTS = 900      # hard time limit (~6 min); extended while up big
 MAX_HOLD_EXTENDED = 1800
 HOLD_IF_UP = 1.40         # extension applies while value is at least +40%
-# Snipes exit faster: they are small, early, and either pop or die.
-SNIPE_STOP_LOSS = 0.90
-SNIPE_PARTIAL_AT = 1.20
-SNIPE_TRAIL_ARM = 1.10
-SNIPE_TRAIL_GIVEBACK = 0.93
-SNIPE_MAX_HOLD_SLOTS = 300
 
 # --- portfolio drawdown brake ------------------------------------------------
 DD_HALT_NEW = 0.10        # past 10% drawdown from the equity peak: no new buys
@@ -116,23 +96,15 @@ class Position:
     """What the bot remembers about a position it opened."""
 
     __slots__ = ("entry_slot", "last_buy_price", "invested", "peak_value",
-                 "partial_taken", "entries", "snipe")
+                 "partial_taken", "entries")
 
-    def __init__(self, entry_slot, last_buy_price, invested, snipe=False):
+    def __init__(self, entry_slot, last_buy_price, invested):
         self.entry_slot = entry_slot
         self.last_buy_price = last_buy_price
         self.invested = invested          # lamports spent on buys so far
         self.peak_value = 0               # best mark value seen, lamports
         self.partial_taken = False
         self.entries = 1
-        self.snipe = snipe                # snipes exit faster (see SNIPE_*)
-
-    def exit_params(self):
-        if self.snipe:
-            return (SNIPE_STOP_LOSS, SNIPE_PARTIAL_AT, SNIPE_TRAIL_ARM,
-                    SNIPE_TRAIL_GIVEBACK, SNIPE_MAX_HOLD_SLOTS, 0, 0.0)
-        return (STOP_LOSS, PARTIAL_AT, TRAIL_ARM, TRAIL_GIVEBACK,
-                MAX_HOLD_SLOTS, MAX_HOLD_EXTENDED, HOLD_IF_UP)
 
 
 class Bot:
@@ -352,16 +324,15 @@ class Bot:
             if value > pos.peak_value:
                 pos.peak_value = value
             held_slots = slot - pos.entry_slot
-            stop_loss, partial_at, trail_arm, giveback, max_hold, max_hold_ext, hold_if_up = pos.exit_params()
 
             sell_all = False
             reason = ""
-            if ratio <= stop_loss:
+            if ratio <= STOP_LOSS:
                 sell_all, reason = True, "stop-loss"
-            elif pos.peak_value > 0 and ratio >= trail_arm and value <= giveback * pos.peak_value:
+            elif pos.peak_value > 0 and ratio >= TRAIL_ARM and value <= TRAIL_GIVEBACK * pos.peak_value:
                 sell_all, reason = True, "trailing-stop"
-            elif held_slots >= max_hold:
-                if ratio < hold_if_up or held_slots >= max_hold_ext:
+            elif held_slots >= MAX_HOLD_SLOTS:
+                if ratio < HOLD_IF_UP or held_slots >= MAX_HOLD_EXTENDED:
                     sell_all, reason = True, "time-limit"
             if not sell_all:
                 tape = self.tapes.get(mint)
@@ -375,8 +346,8 @@ class Bot:
                 self._mark_exit(mint, slot)
                 continue
 
-            # Partial take-profit: sell half once, at the position's level.
-            if not pos.partial_taken and ratio >= partial_at and holding.token_amount > 1:
+            # Partial take-profit: sell half once, at +45%.
+            if not pos.partial_taken and ratio >= PARTIAL_AT and holding.token_amount > 1:
                 half = holding.token_amount // 2
                 if half > 0:
                     orders.append({"side": "sell", "mint": mint,
@@ -420,17 +391,10 @@ class Bot:
             tape = self.tapes.get(mint)
             if tape is None:
                 continue
-            age = slot - tape.created_slot
+            if slot - tape.created_slot < MIN_AGE_SLOTS:
+                continue
             curve = state.curves.get(mint)
             if curve is None or curve.complete:
-                continue
-            # Young coins go through the early-snipe path; mature ones through
-            # the momentum path below.
-            if age < MIN_AGE_SLOTS:
-                spent = self._try_snipe(state, batch, mint, tape, age, orders, free, tx_fee)
-                free -= spent
-                if spent > 0:
-                    open_slots -= 1
                 continue
             real_sol = curve.real_quote_reserves / LAMPORTS_PER_SOL
             if real_sol < MIN_REAL_SOL or real_sol > MAX_REAL_SOL:
@@ -464,51 +428,6 @@ class Bot:
             self.positions[mint] = Position(slot, price, amount)
         return orders
 
-    def _try_snipe(self, state, batch, mint, tape, age, orders, free, tx_fee):
-        """Early-snipe entry: a coin in its first seconds with fresh buy pressure.
-
-        Returns the lamports committed (0 when no buy was sent).
-        """
-        slot = batch["slot"]
-        if age < SNIPE_MIN_AGE or age > SNIPE_MAX_AGE:
-            return 0
-        if self.entries_used.get(mint, 0) >= MAX_ENTRIES_PER_COIN:
-            return 0
-        if self.cooldown_until.get(mint, 0) > slot:
-            return 0
-        curve = state.curves.get(mint)
-        if curve is None or curve.complete:
-            return 0
-        real_sol = curve.real_quote_reserves / LAMPORTS_PER_SOL
-        if real_sol < MIN_REAL_SOL or real_sol > MAX_REAL_SOL:
-            return 0
-        stats = self.window_stats(tape, slot)
-        if stats is None:
-            return 0
-        if stats["net_sol"] < SNIPE_MIN_NET_SOL or stats["n_buys"] < SNIPE_MIN_BUYS:
-            return 0
-        if stats["n_buyers"] < SNIPE_MIN_BUYERS or stats["top_share"] > SNIPE_MAX_BUYER_SHARE:
-            return 0
-        rise = stats["last_price"] / stats["first_price"] - 1.0 if stats["first_price"] > 0 else 0.0
-        if rise < SNIPE_MIN_RISE:
-            return 0
-        if stats["last_price"] < SNIPE_NEAR_HIGH * stats["high"]:
-            return 0
-        cap = state.max_buy_lamports(mint)
-        amount = min(cap, int(SNIPE_BUY_SOL * LAMPORTS_PER_SOL))
-        if amount < int(MIN_BUY_SOL * LAMPORTS_PER_SOL):
-            return 0
-        if free < amount + tx_fee:
-            return 0
-        if len(orders) >= state.hello["caps"]["max_orders_per_batch"]:
-            return 0
-        orders.append({"side": "buy", "mint": mint, "quote_lamports": amount,
-                       "max_slippage_bps": BUY_SLIPPAGE_BPS})
-        self.entries_used[mint] = self.entries_used.get(mint, 0) + 1
-        price = self.mark_price(state, mint)
-        self.positions[mint] = Position(slot, price, amount, snipe=True)
-        return amount + tx_fee
-
     def _maybe_pyramid(self, state, batch, mint, orders, free, tx_fee):
         """Add once to a held position, only while the price is above the last buy.
 
@@ -516,9 +435,7 @@ class Bot:
         """
         slot = batch["slot"]
         pos = self.positions.get(mint)
-        if pos is None or pos.snipe:
-            return 0
-        if pos.invested >= int(MAX_STAKE_SOL * LAMPORTS_PER_SOL):
+        if pos is None or pos.invested >= int(MAX_STAKE_SOL * LAMPORTS_PER_SOL):
             return 0
         if self._has_pending_buy(state, mint):
             return 0
