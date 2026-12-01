@@ -35,12 +35,13 @@ LAMPORTS_PER_SOL = makefun_bot.LAMPORTS_PER_SOL
 # --- entry: the tape window and the momentum bar ---------------------------
 WINDOW_SLOTS = 120        # lookback for the entry tape, in slots (~48 s)
 MIN_AGE_SLOTS = 40        # slots since CreateEvent before an entry is allowed
-MIN_NET_SOL = 0.35        # net buy SOL (buys minus sells) over the window
+MIN_NET_SOL = 0.50        # net buy SOL (buys minus sells) over the window
 MIN_BUYS = 6              # buy trades in the window
-MIN_BUYERS = 4            # distinct buying wallets in the window
-MIN_RISE = 0.06           # price now vs window start, at least +6%
-MAX_RISE = 0.80           # ... but not more than +80% (already ran too far)
+MIN_BUYERS = 5            # distinct buying wallets in the window
+MIN_RISE = 0.10           # price now vs window start, at least +10%
+MAX_RISE = 0.60           # ... but not more than +60% (already ran too far)
 NEAR_HIGH = 0.92          # price now at least 92% of the window high
+ACCEL = 1.20              # newer-half net inflow at least 1.2x the older half
 MAX_BUYER_SHARE = 0.60    # largest single wallet's share of window buy SOL
 MIN_REAL_SOL = 0.30       # curve real SOL bounds at entry
 MAX_REAL_SOL = 80.0
@@ -55,15 +56,15 @@ BUY_SLIPPAGE_BPS = 500    # buys tolerate 5% slippage; sells go out wide open
 SELL_SLIPPAGE_BPS = 10_000
 
 # --- exits -------------------------------------------------------------------
-STOP_LOSS = 0.82          # sell all when mark value falls to 82% of cost
-PARTIAL_AT = 1.45         # sell half the tokens at +45%
-TRAIL_ARM = 1.25          # trailing stop arms once value reaches +25%
-TRAIL_GIVEBACK = 0.88     # ... then sell all on a 12% pullback from the peak
+STOP_LOSS = 0.88          # sell all when mark value falls to 88% of cost
+PARTIAL_AT = 1.30         # sell half the tokens at +30%
+TRAIL_ARM = 1.15          # trailing stop arms once value reaches +15%
+TRAIL_GIVEBACK = 0.90     # ... then sell all on a 10% pullback from the peak
 FADE_NET_SOL = -0.50      # exit a losing position when recent net flow is this
 FADE_WINDOW_SLOTS = 60
-MAX_HOLD_SLOTS = 1500     # hard time limit (~10 min); extended while up big
-MAX_HOLD_EXTENDED = 3000
-HOLD_IF_UP = 1.50         # extension applies while value is at least +50%
+MAX_HOLD_SLOTS = 900      # hard time limit (~6 min); extended while up big
+MAX_HOLD_EXTENDED = 1800
+HOLD_IF_UP = 1.40         # extension applies while value is at least +40%
 
 # --- portfolio drawdown brake ------------------------------------------------
 DD_HALT_NEW = 0.10        # past 10% drawdown from the equity peak: no new buys
@@ -152,8 +153,11 @@ class Bot:
     def window_stats(self, tape, now_slot):
         """Net flow, buyers and price shape over the entry window."""
         start = now_slot - WINDOW_SLOTS
+        mid = now_slot - WINDOW_SLOTS // 2
         buy_sol = 0
         sell_sol = 0
+        net_new = 0
+        net_old = 0
         n_buys = 0
         buyers = {}
         first_price = tape.create_price
@@ -167,6 +171,11 @@ class Bot:
             if price > high:
                 high = price
             last_price = price
+            signed = sol if is_buy else -sol
+            if slot >= mid:
+                net_new += signed
+            else:
+                net_old += signed
             if is_buy:
                 buy_sol += sol
                 n_buys += 1
@@ -185,6 +194,7 @@ class Bot:
             "n_buys": n_buys,
             "n_buyers": len(buyers),
             "top_share": (top_buyer / buy_sol) if buy_sol > 0 else 0.0,
+            "accel": (net_new / net_old) if net_old > 0 else (99.0 if net_new > 0 else 0.0),
             "first_price": first_price,
             "last_price": last_price,
             "high": high if high > 0 else last_price,
@@ -395,6 +405,8 @@ class Bot:
             if stats["net_sol"] < min_net or stats["n_buys"] < MIN_BUYS:
                 continue
             if stats["n_buyers"] < MIN_BUYERS or stats["top_share"] > MAX_BUYER_SHARE:
+                continue
+            if stats["accel"] < ACCEL:
                 continue
             rise = stats["last_price"] / stats["first_price"] - 1.0 if stats["first_price"] > 0 else 0.0
             if rise < min_rise or rise > MAX_RISE:
