@@ -51,10 +51,10 @@ MAX_REAL_SOL = 80.0
 MIN_BUY_SOL = 0.02        # smallest buy worth sending (also the size-cap floor)
 
 # --- sizing ------------------------------------------------------------------
-FIRST_BUY_SOL = 0.06      # first buy of a momentum position
-ADD_BUY_SOL = 0.06        # one pyramid add, into strength only
-MAX_STAKE_SOL = 0.12      # most SOL into one momentum position in total
-SNIPE_BUY_SOL = 0.04      # one early-snipe buy (no pyramid on snipes)
+FIRST_BUY_SOL = 0.08      # first buy of a momentum position
+ADD_BUY_SOL = 0.08        # one pyramid add, into strength only
+MAX_STAKE_SOL = 0.16      # most SOL into one momentum position in total
+SNIPE_BUY_SOL = 0.03      # one early-snipe buy (no pyramid on snipes)
 PYRAMID_RISE = 1.05       # add only once the price is 5% above the last buy
 BUY_SLIPPAGE_BPS = 500    # buys tolerate 5% slippage; sells go out wide open
 SELL_SLIPPAGE_BPS = 10_000
@@ -62,18 +62,18 @@ SELL_SLIPPAGE_BPS = 10_000
 # --- early-snipe entry: catch a coin in its first seconds -------------------
 SNIPE_MIN_AGE = 4         # slots since CreateEvent
 SNIPE_MAX_AGE = 40
-SNIPE_MIN_NET_SOL = 0.15  # net buy SOL since creation
-SNIPE_MIN_BUYS = 3
-SNIPE_MIN_BUYERS = 3
-SNIPE_MIN_RISE = 0.03
-SNIPE_NEAR_HIGH = 0.95
+SNIPE_MIN_NET_SOL = 0.30  # net buy SOL since creation (strict: only the strongest)
+SNIPE_MIN_BUYS = 4
+SNIPE_MIN_BUYERS = 4
+SNIPE_MIN_RISE = 0.05
+SNIPE_NEAR_HIGH = 0.97
 SNIPE_MAX_BUYER_SHARE = 0.70
 
 # --- exits -------------------------------------------------------------------
-STOP_LOSS = 0.90          # sell all when mark value falls to 90% of cost
-PARTIAL_AT = 1.25         # sell half the tokens at +25%
-TRAIL_ARM = 1.12          # trailing stop arms once value reaches +12%
-TRAIL_GIVEBACK = 0.92     # ... then sell all on an 8% pullback from the peak
+STOP_LOSS = 0.88          # sell all when mark value falls to 88% of cost
+PARTIAL_AT = 1.30         # sell half the tokens at +30%
+TRAIL_ARM = 1.15          # trailing stop arms once value reaches +15%
+TRAIL_GIVEBACK = 0.90     # ... then sell all on a 10% pullback from the peak
 FADE_NET_SOL = -0.50      # exit a losing position when recent net flow is this
 FADE_WINDOW_SLOTS = 60
 MAX_HOLD_SLOTS = 900      # hard time limit (~6 min); extended while up big
@@ -84,7 +84,7 @@ SNIPE_STOP_LOSS = 0.90
 SNIPE_PARTIAL_AT = 1.20
 SNIPE_TRAIL_ARM = 1.10
 SNIPE_TRAIL_GIVEBACK = 0.93
-SNIPE_MAX_HOLD_SLOTS = 400
+SNIPE_MAX_HOLD_SLOTS = 300
 
 # --- portfolio drawdown brake ------------------------------------------------
 DD_HALT_NEW = 0.10        # past 10% drawdown from the equity peak: no new buys
